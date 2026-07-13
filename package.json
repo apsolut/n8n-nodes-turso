@@ -1,0 +1,43 @@
+{
+  "name": "n8n-nodes-turso",
+  "version": "0.2.0",
+  "description": "n8n community node for Turso / libSQL databases — zero runtime dependencies (HTTP pipeline API)",
+  "license": "MIT",
+  "keywords": [
+    "n8n-community-node-package",
+    "turso",
+    "libsql",
+    "sqlite",
+    "database"
+  ],
+  "author": { "name": "apsolut", "email": "fizikaneri@gmail.com" },
+  "homepage": "https://github.com/apsolut/n8n-nodes-turso",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/apsolut/n8n-nodes-turso.git"
+  },
+  "bugs": { "url": "https://github.com/apsolut/n8n-nodes-turso/issues" },
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "build": "n8n-node build",
+    "dev": "n8n-node dev",
+    "lint": "n8n-node lint",
+    "lint:fix": "n8n-node lint --fix",
+    "prepublishOnly": "n8n-node build && n8n-node lint"
+  },
+  "files": ["dist"],
+  "n8n": {
+    "n8nNodesApiVersion": 1,
+    "strict": true,
+    "credentials": ["dist/credentials/TursoApi.credentials.js"],
+    "nodes": ["dist/nodes/Turso/Turso.node.js"]
+  },
+  "devDependencies": {
+    "@n8n/node-cli": "^0.37.4",
+    "eslint": "^9.39.4",
+    "n8n-workflow": "^2.16.0",
+    "prettier": "^3.8.3",
+    "typescript": "^5.9.3"
+  },
+  "peerDependencies": { "n8n-workflow": "*" }
+}
