@@ -49,6 +49,11 @@ Table read with optional `WHERE` (parameterized), `ORDER BY`, and limit.
 - Turso Cloud and any libSQL server exposing the Hrana HTTP endpoint (`/v2/pipeline`)
 - Not supported: local `file:` SQLite and `:memory:` databases (those require the native `@libsql/client`; this node is deliberately HTTP-only to stay dependency-free)
 
+## Try it
+
+- Import [examples/turso-smoke.workflow.json](examples/turso-smoke.workflow.json) into n8n and attach your credential.
+- Or test the transport without n8n: `npm run build && TURSO_DATABASE_URL=... TURSO_AUTH_TOKEN=... node test/protocol-smoke.mjs`
+
 ## License
 
 [MIT](LICENSE)
