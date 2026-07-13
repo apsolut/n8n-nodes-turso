@@ -1,0 +1,91 @@
+{
+  "name": "Turso Node Smoke Test",
+  "active": false,
+  "settings": { "executionOrder": "v1" },
+  "nodes": [
+    {
+      "parameters": {
+        "content": "### Turso node smoke test\nCreates a table, inserts a row (typed ? params), reads it back, drops the table.\nAttach your **Turso API** credential to every Turso node, then Execute Workflow.",
+        "height": 160,
+        "width": 380
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [180, 60],
+      "id": "sticky",
+      "name": "Sticky"
+    },
+    {
+      "parameters": {},
+      "name": "Manual Trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [240, 300],
+      "id": "trigger"
+    },
+    {
+      "parameters": {
+        "resource": "database",
+        "operation": "executeQuery",
+        "query": "CREATE TABLE IF NOT EXISTS smoke_test (id INTEGER PRIMARY KEY AUTOINCREMENT, note TEXT, score REAL, created_at TEXT DEFAULT (datetime('now')))",
+        "queryParameters": ""
+      },
+      "name": "Create Table",
+      "type": "n8n-nodes-turso.turso",
+      "typeVersion": 1,
+      "position": [460, 300],
+      "id": "create"
+    },
+    {
+      "parameters": {
+        "resource": "database",
+        "operation": "executeQuery",
+        "query": "INSERT INTO smoke_test (note, score) VALUES (?, ?)",
+        "queryParameters": "[\"hello, from the HTTP pipeline\", 4.2]"
+      },
+      "name": "Insert Row",
+      "type": "n8n-nodes-turso.turso",
+      "typeVersion": 1,
+      "position": [680, 300],
+      "id": "insert"
+    },
+    {
+      "parameters": {
+        "resource": "database",
+        "operation": "select",
+        "table": "smoke_test",
+        "returnAll": false,
+        "limit": 5,
+        "where": "score >= ?",
+        "whereParameters": "[1]",
+        "sort": "id DESC",
+        "options": {}
+      },
+      "name": "Select Rows",
+      "type": "n8n-nodes-turso.turso",
+      "typeVersion": 1,
+      "position": [900, 300],
+      "id": "select"
+    },
+    {
+      "parameters": {
+        "resource": "database",
+        "operation": "executeQuery",
+        "query": "DROP TABLE smoke_test",
+        "queryParameters": ""
+      },
+      "name": "Drop Table",
+      "type": "n8n-nodes-turso.turso",
+      "typeVersion": 1,
+      "position": [1120, 300],
+      "id": "drop",
+      "executeOnce": true
+    }
+  ],
+  "connections": {
+    "Manual Trigger": { "main": [[{ "node": "Create Table", "type": "main", "index": 0 }]] },
+    "Create Table": { "main": [[{ "node": "Insert Row", "type": "main", "index": 0 }]] },
+    "Insert Row": { "main": [[{ "node": "Select Rows", "type": "main", "index": 0 }]] },
+    "Select Rows": { "main": [[{ "node": "Drop Table", "type": "main", "index": 0 }]] }
+  }
+}
