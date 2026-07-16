@@ -1,6 +1,6 @@
 {
-  "name": "n8n-nodes-turso",
-  "version": "0.2.0",
+  "name": "@apsolut/n8n-nodes-turso",
+  "version": "0.3.0",
   "description": "n8n community node for Turso / libSQL databases — zero runtime dependencies (HTTP pipeline API)",
   "license": "MIT",
   "keywords": [

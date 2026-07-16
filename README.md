@@ -14,7 +14,7 @@ n8n ships **Postgres** (raw SQL) and **Supabase** (PostgREST row CRUD). Turso is
 
 ## Installation
 
-**Self-hosted n8n**: Settings → Community Nodes → Install → `n8n-nodes-turso`.
+**Self-hosted n8n**: Settings → Community Nodes → Install → `@apsolut/n8n-nodes-turso`.
 
 ## Credentials
 
@@ -30,11 +30,23 @@ The credential test runs `SELECT 1` against your database.
 ### Execute Query
 Arbitrary SQL with `?` placeholders. **Query Parameters** accepts a JSON array (`[40, "text with, commas"]` — safe for values containing commas) or a plain comma-separated list (`40, open`).
 
+### Execute Batch
+Run several statements in a **single pipeline round trip**. Each statement has its own SQL and parameters; results are returned per statement.
+
 ### Insert
 Insert one row per input item. Auto-map the input JSON (with an ignore list) or define columns explicitly. Values bind as typed `?` parameters — no SQL injection surface.
 
 ### Select
 Table read with optional `WHERE` (parameterized), `ORDER BY`, and limit.
+
+### Update
+Set columns on rows matching a parameterized `WHERE` clause. Values and WHERE parameters bind as typed `?` placeholders. Runs once per input item, so values can be expression-driven.
+
+### Delete
+Remove rows matching a parameterized `WHERE` clause. Leaving `WHERE` empty deletes **all** rows in the table — use with care.
+
+### List Tables
+List user tables (`sqlite_master`), or describe one table's columns (`PRAGMA table_info`) when a table name is given.
 
 ## Patterns that work well
 

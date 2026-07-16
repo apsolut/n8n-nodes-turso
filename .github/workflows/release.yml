@@ -1,7 +1,7 @@
 # Publishes to npm with provenance on version tags (v0.2.0 etc.).
 # Required for n8n VERIFIED community nodes (as of 2026-05-01 local publishing
 # is not accepted). Setup once: repo Settings -> Secrets -> NPM_TOKEN
-# (npm automation token with publish rights for n8n-nodes-turso).
+# (npm automation token with publish rights for @apsolut/n8n-nodes-turso).
 name: Release
 
 on:
