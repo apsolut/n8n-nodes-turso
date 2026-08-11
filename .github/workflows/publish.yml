@@ -1,0 +1,73 @@
+# Publishes @apsolut/n8n-nodes-turso to npm with a provenance attestation.
+#
+# n8n requires community nodes submitted for verification to be published via
+# GitHub Actions with npm provenance (mandatory since 2026-05-01). Local
+# `npm publish` is not accepted. The file MUST stay named `publish.yml`:
+# `n8n-node release` probes for this exact path, and npm's trusted-publisher
+# config registers the workflow by filename.
+#
+# ─── ONE-TIME SETUP ────────────────────────────────────────────────────────────
+#
+# Option A — npm granular access token (use this for the FIRST publish; trusted
+# publishers are configured per-package and the package does not exist yet):
+#   1. npmjs.com → Access Tokens → Generate New Token → Granular Access Token,
+#      scoped to @apsolut/* with "Read and write" permission.
+#   2. GitHub → Settings → Secrets and variables → Actions → New secret,
+#      named NPM_TOKEN.
+#
+# Option B — OIDC trusted publishing (switch to this after the first publish;
+# no long-lived secret):
+#   1. npmjs.com → package settings → Publish access → Trusted Publishers.
+#   2. GitHub Actions; owner `apsolut`, repo `n8n-nodes-turso`, workflow
+#      `publish.yml`, environment blank.
+#   3. Delete the NPM_TOKEN secret — the step below skips the token when unset.
+#
+# ─── RELEASE PROCESS ───────────────────────────────────────────────────────────
+#
+#   npm run release
+#
+# Runs lint + build, prompts for a version bump, updates the changelog, commits,
+# tags and pushes. The tag push triggers this workflow. Both bare (`0.3.0`) and
+# v-prefixed (`v0.3.0`) tags are matched so the trigger fires regardless of the
+# tag style release-it is configured with.
+
+name: Publish
+
+on:
+  push:
+    tags:
+      - '*.*.*'
+      - 'v*.*.*'
+
+jobs:
+  publish:
+    name: Publish to npm
+    runs-on: ubuntu-latest
+
+    permissions:
+      # Required to mint an OIDC token for the npm provenance attestation.
+      id-token: write
+      contents: read
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 'lts/*'
+          cache: 'npm'
+          registry-url: 'https://registry.npmjs.org'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Release
+        # In CI, `n8n-node release` runs lint + build, then publishes with
+        # NPM_CONFIG_PROVENANCE=true. With NPM_TOKEN unset it falls through to
+        # the OIDC exchange (Option B above).
+        run: |
+          [ -n "$NPM_TOKEN" ] && npm config set //registry.npmjs.org/:_authToken "$NPM_TOKEN"
+          npm run release
+        env:
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
