@@ -61,7 +61,9 @@ jobs:
         with:
           node-version: 'lts/*'
           cache: 'npm'
-          registry-url: 'https://registry.npmjs.org'
+          # No `registry-url` on purpose: it makes setup-node write a project
+          # .npmrc containing ${NODE_AUTH_TOKEN}, which takes precedence over
+          # the user .npmrc written below and resolves to empty -> E401.
 
       - name: Install dependencies
         run: npm ci
@@ -71,7 +73,11 @@ jobs:
         # NPM_CONFIG_PROVENANCE=true. With NPM_TOKEN unset it falls through to
         # the OIDC exchange (Option B above).
         run: |
-          [ -n "$NPM_TOKEN" ] && npm config set //registry.npmjs.org/:_authToken "$NPM_TOKEN"
+          # Note the `if`, not `[ ... ] && ...`: steps run under `bash -e`, so a
+          # bare test that evaluates false would fail the whole step.
+          if [ -n "$NPM_TOKEN" ]; then
+            npm config set //registry.npmjs.org/:_authToken "$NPM_TOKEN"
+          fi
           npm run release
         env:
           NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
