@@ -36,8 +36,12 @@ name: Publish
 on:
   push:
     tags:
+      # Glob `*` never matches `/`, and each pattern needs exactly two dots —
+      # so prereleases (0.4.0-rc.1) need their own patterns.
       - '*.*.*'
       - 'v*.*.*'
+      - '*.*.*-*'
+      - 'v*.*.*-*'
 
 jobs:
   publish:
