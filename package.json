@@ -1,6 +1,6 @@
 {
   "name": "@apsolut/n8n-nodes-turso",
-  "version": "0.3.0",
+  "version": "0.8.1",
   "description": "n8n community node for Turso / libSQL databases — zero runtime dependencies (HTTP pipeline API)",
   "license": "MIT",
   "keywords": [
@@ -10,7 +10,11 @@
     "sqlite",
     "database"
   ],
-  "author": { "name": "apsolut", "email": "fizikaneri@gmail.com" },
+  "author": {
+    "name": "Aleksandar Perisic",
+    "email": "hi@aleksandarperisic.com",
+    "url": "https://github.com/apsolut"
+  },
   "homepage": "https://github.com/apsolut/n8n-nodes-turso",
   "repository": {
     "type": "git",
