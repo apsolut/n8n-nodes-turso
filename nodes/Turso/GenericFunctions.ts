@@ -28,13 +28,28 @@ export type TursoResult = {
 	columns: string[];
 	rows: IDataObject[];
 	rowsAffected: number;
-	lastInsertRowid?: number;
+	lastInsertRowid?: number | string;
+	rowsRead?: number;
+	rowsWritten?: number;
+	queryDurationMs?: number;
 };
 
 export function toHttpUrl(url: string): string {
 	const trimmed = (url ?? '').trim().replace(/\/$/, '');
 	if (!trimmed) throw new Error('Database URL is required');
 	return trimmed.replace(/^libsql:\/\//, 'https://').replace(/^http:\/\//, 'https://');
+}
+
+/**
+ * Quote a table/column name as a SQLite identifier ("weird ""name""") so
+ * identifiers coming from user input or auto-mapped item keys cannot alter the
+ * statement. The name is used verbatim — schema-qualified names ("main.users")
+ * are treated as a single identifier containing a dot.
+ */
+export function quoteIdentifier(name: string): string {
+	const trimmed = (name ?? '').trim();
+	if (!trimmed) throw new Error('Table or column name is required');
+	return `"${trimmed.replace(/"/g, '""')}"`;
 }
 
 export function toPipelineArg(value: unknown): PipelineArg {
@@ -48,9 +63,15 @@ export function toPipelineArg(value: unknown): PipelineArg {
 	return { type: 'text', value: String(value) };
 }
 
+/** Int64 values beyond Number's safe range come back as strings to avoid silent precision loss. */
+function safeInteger(raw: string): number | string {
+	const num = Number(raw);
+	return Number.isSafeInteger(num) ? num : raw;
+}
+
 export function fromPipelineCell(cell: PipelineCell): string | number | null {
 	if (!cell || cell.type === 'null') return null;
-	if (cell.type === 'integer') return Number(cell.value);
+	if (cell.type === 'integer') return safeInteger(String(cell.value));
 	if (cell.type === 'float') {
 		return typeof cell.value === 'number' ? cell.value : Number(cell.value);
 	}
@@ -63,6 +84,9 @@ type RawExecuteResult = {
 	rows: PipelineCell[][];
 	affected_row_count: number;
 	last_insert_rowid?: string | null;
+	rows_read?: number;
+	rows_written?: number;
+	query_duration_ms?: number;
 };
 
 function decodeExecuteResult(result: RawExecuteResult): TursoResult {
@@ -80,32 +104,64 @@ function decodeExecuteResult(result: RawExecuteResult): TursoResult {
 		rowsAffected: result.affected_row_count ?? 0,
 		lastInsertRowid:
 			result.last_insert_rowid !== undefined && result.last_insert_rowid !== null
-				? Number(result.last_insert_rowid)
+				? safeInteger(String(result.last_insert_rowid))
 				: undefined,
+		rowsRead: result.rows_read,
+		rowsWritten: result.rows_written,
+		queryDurationMs: result.query_duration_ms,
 	};
 }
 
 export type Statement = { sql: string; args?: unknown[] };
 
+function toStmt(s: Statement): IDataObject {
+	return {
+		sql: s.sql,
+		...(s.args && s.args.length ? { args: s.args.map(toPipelineArg) } : {}),
+	};
+}
+
 function buildPipelineBody(statements: Statement[]): IDataObject {
 	return {
 		requests: [
-			...statements.map((s) => ({
-				type: 'execute',
-				stmt: {
-					sql: s.sql,
-					...(s.args && s.args.length ? { args: s.args.map(toPipelineArg) } : {}),
-				},
-			})),
+			...statements.map((s) => ({ type: 'execute', stmt: toStmt(s) })),
 			{ type: 'close' },
 		],
 	};
 }
 
+type BatchCondition =
+	| { type: 'ok'; step: number }
+	| { type: 'not'; cond: BatchCondition };
+
+/**
+ * Atomic variant: one Hrana `batch` request whose steps are chained with
+ * `ok(previous)` conditions — BEGIN, the statements, then COMMIT only if every
+ * statement succeeded, else ROLLBACK. This is the same shape the official
+ * libsql clients send; a plain execute pipeline would still run COMMIT after a
+ * failed statement and persist the partial writes.
+ */
+function buildTransactionBody(statements: Statement[]): IDataObject {
+	const n = statements.length;
+	const steps: IDataObject[] = [
+		{ stmt: { sql: 'BEGIN' } },
+		...statements.map((s, i) => ({
+			condition: { type: 'ok', step: i } as BatchCondition,
+			stmt: toStmt(s),
+		})),
+		{ condition: { type: 'ok', step: n } as BatchCondition, stmt: { sql: 'COMMIT' } },
+		{
+			condition: { type: 'not', cond: { type: 'ok', step: n + 1 } } as BatchCondition,
+			stmt: { sql: 'ROLLBACK' },
+		},
+	];
+	return { requests: [{ type: 'batch', batch: { steps } }, { type: 'close' }] };
+}
+
 type PipelineResponse = {
 	results: Array<{
 		type: 'ok' | 'error';
-		response?: { type: string; result: RawExecuteResult };
+		response?: { type: string; result: unknown };
 		error?: { message?: string };
 	}>;
 };
@@ -119,7 +175,45 @@ function decodePipelineResponse(body: PipelineResponse, statementCount: number):
 		if (r.type === 'error') {
 			throw new Error(r.error?.message ?? `Statement ${i + 1} failed`);
 		}
-		out.push(decodeExecuteResult(r.response!.result));
+		out.push(decodeExecuteResult(r.response!.result as RawExecuteResult));
+	}
+	return out;
+}
+
+type RawBatchResult = {
+	step_results: Array<RawExecuteResult | null>;
+	step_errors: Array<{ message?: string } | null>;
+};
+
+function decodeTransactionResponse(body: PipelineResponse, statementCount: number): TursoResult[] {
+	const r = (body.results ?? [])[0];
+	if (!r) throw new Error('Pipeline returned no batch result');
+	if (r.type === 'error') throw new Error(r.error?.message ?? 'Transaction failed');
+
+	// Step layout: 0 = BEGIN, 1..n = statements, n+1 = COMMIT, n+2 = ROLLBACK.
+	const batch = r.response!.result as RawBatchResult;
+	const errors = batch.step_errors ?? [];
+	for (let i = 0; i < statementCount; i++) {
+		const err = errors[i + 1];
+		if (err) {
+			throw new Error(
+				`Statement ${i + 1} failed: ${err.message ?? 'unknown error'} (transaction rolled back, no changes applied)`,
+			);
+		}
+	}
+	if (errors[0]) throw new Error(`BEGIN failed: ${errors[0].message ?? 'unknown error'}`);
+	const commitError = errors[statementCount + 1];
+	if (commitError) {
+		throw new Error(
+			`COMMIT failed: ${commitError.message ?? 'unknown error'} (transaction rolled back)`,
+		);
+	}
+
+	const out: TursoResult[] = [];
+	for (let i = 0; i < statementCount; i++) {
+		const result = (batch.step_results ?? [])[i + 1];
+		if (!result) throw new Error(`Transaction returned no result for statement ${i + 1}`);
+		out.push(decodeExecuteResult(result));
 	}
 	return out;
 }
@@ -129,6 +223,7 @@ export async function tursoExecute(
 	context: IExecuteFunctions,
 	credentials: TursoCredentials,
 	statements: Statement[],
+	execOptions: { transaction?: boolean } = {},
 ): Promise<TursoResult[]> {
 	const options: IHttpRequestOptions = {
 		method: 'POST',
@@ -137,11 +232,15 @@ export async function tursoExecute(
 			Authorization: `Bearer ${credentials.authToken}`,
 			'Content-Type': 'application/json',
 		},
-		body: buildPipelineBody(statements),
+		body: execOptions.transaction
+			? buildTransactionBody(statements)
+			: buildPipelineBody(statements),
 		json: true,
 	};
 	const body = (await context.helpers.httpRequest(options)) as PipelineResponse;
-	return decodePipelineResponse(body, statements.length);
+	return execOptions.transaction
+		? decodeTransactionResponse(body, statements.length)
+		: decodePipelineResponse(body, statements.length);
 }
 
 /** Credential test — plain fetch, no n8n execute context available here. */

@@ -8,6 +8,17 @@ import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const gf = require('../dist/nodes/Turso/GenericFunctions.js');
 
+// Local checks (no server needed) run first.
+if (gf.quoteIdentifier('users') !== '"users"') throw new Error('quoteIdentifier plain failed');
+if (gf.quoteIdentifier('we"ird') !== '"we""ird"') throw new Error('quoteIdentifier escape failed');
+const bigInt = gf.fromPipelineCell({ type: 'integer', value: '9007199254740993' });
+if (bigInt !== '9007199254740993') {
+  throw new Error('big integer should decode as string, got: ' + JSON.stringify(bigInt));
+}
+const smallInt = gf.fromPipelineCell({ type: 'integer', value: '42' });
+if (smallInt !== 42) throw new Error('safe integer should decode as number');
+console.log('local checks (quoteIdentifier, int64 precision): ok');
+
 const url = process.env.TURSO_DATABASE_URL;
 const authToken = process.env.TURSO_AUTH_TOKEN;
 if (!url || !authToken) {
@@ -48,6 +59,48 @@ const [, ins, sel] = await gf.tursoExecute(ctx, creds, [
 if (ins.rowsAffected !== 1 || sel.rows[0].v !== 'smoke') throw new Error('write round trip failed');
 await gf.tursoExecute(ctx, creds, [{ sql: 'DROP TABLE _pkg_smoke' }]);
 console.log('insert/select/drop: ok (rowsAffected=1, lastInsertRowid=' + ins.lastInsertRowid + ')');
+
+// Transaction: happy path commits both writes.
+await gf.tursoExecute(ctx, creds, [
+  { sql: 'CREATE TABLE IF NOT EXISTS _pkg_txn (id INTEGER PRIMARY KEY, v TEXT)' },
+]);
+await gf.tursoExecute(
+  ctx,
+  creds,
+  [
+    { sql: 'INSERT INTO _pkg_txn (v) VALUES (?)', args: ['a'] },
+    { sql: 'INSERT INTO _pkg_txn (v) VALUES (?)', args: ['b'] },
+  ],
+  { transaction: true },
+);
+const [count1] = await gf.tursoExecute(ctx, creds, [{ sql: 'SELECT COUNT(*) AS n FROM _pkg_txn' }]);
+if (count1.rows[0].n !== 2) throw new Error('transaction commit failed: ' + count1.rows[0].n);
+
+// Transaction: a failing statement rolls back the whole batch.
+let txnThrew = false;
+try {
+  await gf.tursoExecute(
+    ctx,
+    creds,
+    [
+      { sql: 'INSERT INTO _pkg_txn (v) VALUES (?)', args: ['c'] },
+      { sql: 'INSERT INTO _no_such_table (v) VALUES (?)', args: ['x'] },
+    ],
+    { transaction: true },
+  );
+} catch (error) {
+  txnThrew = true;
+  if (!/rolled back/.test(error.message)) {
+    throw new Error('rollback error message unexpected: ' + error.message);
+  }
+}
+if (!txnThrew) throw new Error('failing transaction did not throw');
+const [count2] = await gf.tursoExecute(ctx, creds, [{ sql: 'SELECT COUNT(*) AS n FROM _pkg_txn' }]);
+if (count2.rows[0].n !== 2) {
+  throw new Error('rollback failed — partial write persisted: ' + count2.rows[0].n);
+}
+await gf.tursoExecute(ctx, creds, [{ sql: 'DROP TABLE _pkg_txn' }]);
+console.log('transaction commit + rollback: ok');
 
 await gf.testTursoConnection(creds);
 console.log('credential test: ok');

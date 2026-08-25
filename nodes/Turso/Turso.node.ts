@@ -13,10 +13,12 @@ import { NodeConnectionTypes, NodeOperationError } from 'n8n-workflow';
 
 import {
 	parseQueryParameters,
+	quoteIdentifier,
 	testTursoConnection,
 	tursoExecute,
 	type Statement,
 	type TursoCredentials,
+	type TursoResult,
 } from './GenericFunctions';
 
 export class Turso implements INodeType {
@@ -195,6 +197,20 @@ export class Turso implements INodeType {
 						],
 					},
 				],
+			},
+			{
+				displayName: 'Run as Transaction',
+				name: 'runAsTransaction',
+				type: 'boolean',
+				default: false,
+				description:
+					'Whether to run all statements in a single transaction — if any statement fails, every change is rolled back',
+				displayOptions: {
+					show: {
+						resource: ['database'],
+						operation: ['executeBatch'],
+					},
+				},
 			},
 			// insert
 			{
@@ -495,7 +511,7 @@ export class Turso implements INodeType {
 						type: 'boolean',
 						default: true,
 						description:
-							'Whether to output one item per row (true) or include rowsAffected metadata (false)',
+							'Whether to output one item per row (true) or include rowsAffected and query metrics like rows read/written and duration (false)',
 					},
 				],
 			},
@@ -534,6 +550,16 @@ export class Turso implements INodeType {
 			return parseQueryParameters(typeof raw === 'number' ? String(raw) : raw);
 		};
 
+		// Per-statement server metrics (Turso bills by rows read/written); fields
+		// are absent on servers that do not report them.
+		const metricsOf = (result: TursoResult): IDataObject => {
+			const metrics: IDataObject = {};
+			if (result.rowsRead !== undefined) metrics.rowsRead = result.rowsRead;
+			if (result.rowsWritten !== undefined) metrics.rowsWritten = result.rowsWritten;
+			if (result.queryDurationMs !== undefined) metrics.queryDurationMs = result.queryDurationMs;
+			return metrics;
+		};
+
 		if (operation === 'executeQuery') {
 			for (let i = 0; i < items.length; i++) {
 				try {
@@ -547,6 +573,7 @@ export class Turso implements INodeType {
 							const meta: IDataObject = {
 								rowsAffected: result.rowsAffected,
 								lastInsertRowid: result.lastInsertRowid,
+								...metricsOf(result),
 							};
 							returnData.push({
 								json: outputOnlyData ? row : { ...row, ...meta },
@@ -559,6 +586,7 @@ export class Turso implements INodeType {
 								success: true,
 								rowsAffected: result.rowsAffected,
 								lastInsertRowid: result.lastInsertRowid,
+								...(outputOnlyData ? {} : metricsOf(result)),
 							},
 							pairedItem: { item: i },
 						});
@@ -586,14 +614,19 @@ export class Turso implements INodeType {
 				sql: r.query,
 				args: parseQueryParameters(r.parameters ?? ''),
 			}));
+			const runAsTransaction = this.getNodeParameter('runAsTransaction', 0, false) as boolean;
 
 			try {
-				const results = await tursoExecute(this, credentials, statements);
+				const results = await tursoExecute(this, credentials, statements, {
+					transaction: runAsTransaction,
+				});
 				results.forEach((result, idx) => {
 					if (result.rows.length > 0) {
 						for (const row of result.rows) {
 							returnData.push({
-								json: outputOnlyData ? row : { statement: idx + 1, ...row },
+								json: outputOnlyData
+									? row
+									: { statement: idx + 1, ...metricsOf(result), ...row },
 								pairedItem: { item: 0 },
 							});
 						}
@@ -604,6 +637,7 @@ export class Turso implements INodeType {
 								success: true,
 								rowsAffected: result.rowsAffected,
 								lastInsertRowid: result.lastInsertRowid,
+								...(outputOnlyData ? {} : metricsOf(result)),
 							},
 							pairedItem: { item: 0 },
 						});
@@ -650,7 +684,8 @@ export class Turso implements INodeType {
 					}
 
 					const placeholders = columns.map(() => '?').join(', ');
-					const sql = `INSERT INTO ${table} (${columns.join(', ')}) VALUES (${placeholders})`;
+					const columnList = columns.map(quoteIdentifier).join(', ');
+					const sql = `INSERT INTO ${quoteIdentifier(table)} (${columnList}) VALUES (${placeholders})`;
 					const args = columns.map((col) => record[col]);
 
 					const [result] = await tursoExecute(this, credentials, [{ sql, args }]);
@@ -659,6 +694,7 @@ export class Turso implements INodeType {
 							success: true,
 							rowsAffected: result.rowsAffected,
 							lastInsertRowid: result.lastInsertRowid,
+							...(outputOnlyData ? {} : metricsOf(result)),
 							...record,
 						},
 						pairedItem: { item: i },
@@ -680,7 +716,7 @@ export class Turso implements INodeType {
 			const where = (this.getNodeParameter('where', 0, '') as string).trim();
 			const sort = (this.getNodeParameter('sort', 0, '') as string).trim();
 
-			let sql = `SELECT * FROM ${table}`;
+			let sql = `SELECT * FROM ${quoteIdentifier(table)}`;
 			const args = readParams('whereParameters', 0);
 
 			if (where) sql += ` WHERE ${where}`;
@@ -690,7 +726,10 @@ export class Turso implements INodeType {
 			const [result] = await tursoExecute(this, credentials, [{ sql, args }]);
 
 			for (const row of result.rows) {
-				returnData.push({ json: row, pairedItem: { item: 0 } });
+				returnData.push({
+					json: outputOnlyData ? row : { ...row, ...metricsOf(result) },
+					pairedItem: { item: 0 },
+				});
 			}
 		}
 
@@ -709,17 +748,21 @@ export class Turso implements INodeType {
 					const where = (this.getNodeParameter('where', i, '') as string).trim();
 					const whereArgs = readParams('whereParameters', i);
 
-					const setClause = fields.map((f) => `${f.column} = ?`).join(', ');
+					const setClause = fields.map((f) => `${quoteIdentifier(f.column)} = ?`).join(', ');
 					const setArgs = fields.map((f) => f.value);
 
-					let sql = `UPDATE ${table} SET ${setClause}`;
+					let sql = `UPDATE ${quoteIdentifier(table)} SET ${setClause}`;
 					if (where) sql += ` WHERE ${where}`;
 
 					const [result] = await tursoExecute(this, credentials, [
 						{ sql, args: [...setArgs, ...whereArgs] },
 					]);
 					returnData.push({
-						json: { success: true, rowsAffected: result.rowsAffected },
+						json: {
+							success: true,
+							rowsAffected: result.rowsAffected,
+							...(outputOnlyData ? {} : metricsOf(result)),
+						},
 						pairedItem: { item: i },
 					});
 				} catch (error) {
@@ -739,12 +782,16 @@ export class Turso implements INodeType {
 					const where = (this.getNodeParameter('where', i, '') as string).trim();
 					const whereArgs = readParams('whereParameters', i);
 
-					let sql = `DELETE FROM ${table}`;
+					let sql = `DELETE FROM ${quoteIdentifier(table)}`;
 					if (where) sql += ` WHERE ${where}`;
 
 					const [result] = await tursoExecute(this, credentials, [{ sql, args: whereArgs }]);
 					returnData.push({
-						json: { success: true, rowsAffected: result.rowsAffected },
+						json: {
+							success: true,
+							rowsAffected: result.rowsAffected,
+							...(outputOnlyData ? {} : metricsOf(result)),
+						},
 						pairedItem: { item: i },
 					});
 				} catch (error) {
@@ -760,7 +807,7 @@ export class Turso implements INodeType {
 		if (operation === 'listTables') {
 			const table = (this.getNodeParameter('table', 0, '') as string).trim();
 			const sql = table
-				? `PRAGMA table_info(${table})`
+				? `PRAGMA table_info(${quoteIdentifier(table)})`
 				: "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name";
 
 			const [result] = await tursoExecute(this, credentials, [{ sql }]);

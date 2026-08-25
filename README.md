@@ -31,7 +31,7 @@ The credential test runs `SELECT 1` against your database.
 Arbitrary SQL with `?` placeholders. **Query Parameters** accepts a JSON array (`[40, "text with, commas"]` — safe for values containing commas) or a plain comma-separated list (`40, open`).
 
 ### Execute Batch
-Run several statements in a **single pipeline round trip**. Each statement has its own SQL and parameters; results are returned per statement.
+Run several statements in a **single pipeline round trip**. Each statement has its own SQL and parameters; results are returned per statement. Enable **Run as Transaction** to make the batch atomic: statements execute inside one transaction (via conditional Hrana batch steps) and every change rolls back if any statement fails.
 
 ### Insert
 Insert one row per input item. Auto-map the input JSON (with an ignore list) or define columns explicitly. Values bind as typed `?` parameters — no SQL injection surface.
@@ -47,6 +47,12 @@ Remove rows matching a parameterized `WHERE` clause. Leaving `WHERE` empty delet
 
 ### List Tables
 List user tables (`sqlite_master`), or describe one table's columns (`PRAGMA table_info`) when a table name is given.
+
+## Behavior notes
+
+- **Identifiers are quoted.** Table and column names (including auto-mapped input keys) are bound as quoted SQLite identifiers, so they cannot alter the SQL. Names are used verbatim — `main.users` is treated as one identifier containing a dot, not a schema qualifier.
+- **Big integers stay exact.** Integer values beyond `Number.MAX_SAFE_INTEGER` (2⁵³ − 1) — int64 ids, snowflake ids — are returned as strings instead of silently losing precision.
+- **Query metrics.** Set *Output Only Result Data* to false (under Options) to include `rowsAffected`, `lastInsertRowid`, and per-statement server metrics: `rowsRead`, `rowsWritten`, `queryDurationMs`. Turso bills by rows read/written, so this doubles as cost observability.
 
 ## Patterns that work well
 

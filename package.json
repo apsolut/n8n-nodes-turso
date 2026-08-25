@@ -1,6 +1,6 @@
 {
   "name": "@apsolut/n8n-nodes-turso",
-  "version": "0.8.1",
+  "version": "0.9.0",
   "description": "n8n community node for Turso / libSQL databases — zero runtime dependencies (HTTP pipeline API)",
   "license": "MIT",
   "keywords": [
@@ -20,8 +20,12 @@
     "type": "git",
     "url": "git+https://github.com/apsolut/n8n-nodes-turso.git"
   },
-  "bugs": { "url": "https://github.com/apsolut/n8n-nodes-turso/issues" },
-  "engines": { "node": ">=20" },
+  "bugs": {
+    "url": "https://github.com/apsolut/n8n-nodes-turso/issues"
+  },
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
     "build": "n8n-node build",
     "dev": "n8n-node dev",
@@ -30,7 +34,9 @@
     "release": "n8n-node release",
     "prepublishOnly": "n8n-node build && n8n-node lint"
   },
-  "files": ["dist"],
+  "files": [
+    "dist"
+  ],
   "publishConfig": {
     "access": "public",
     "provenance": true
@@ -38,8 +44,12 @@
   "n8n": {
     "n8nNodesApiVersion": 1,
     "strict": true,
-    "credentials": ["dist/credentials/TursoApi.credentials.js"],
-    "nodes": ["dist/nodes/Turso/Turso.node.js"]
+    "credentials": [
+      "dist/credentials/TursoApi.credentials.js"
+    ],
+    "nodes": [
+      "dist/nodes/Turso/Turso.node.js"
+    ]
   },
   "devDependencies": {
     "@n8n/node-cli": "^0.37.4",
@@ -48,5 +58,7 @@
     "prettier": "^3.8.3",
     "typescript": "^5.9.3"
   },
-  "peerDependencies": { "n8n-workflow": "*" }
+  "peerDependencies": {
+    "n8n-workflow": "*"
+  }
 }
